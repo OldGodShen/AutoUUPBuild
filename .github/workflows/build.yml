@@ -18,7 +18,7 @@ on:
         default: amd64
         type: string
       ring:
-        description: UUP dump update ring, for example retail or rp
+        description: UUP dump update ring or channel label, for example retail, rp, or w11-26h2
         required: true
         default: rp
         type: string

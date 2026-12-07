@@ -11,7 +11,18 @@ DEFAULT_TIMEOUT = 30
 DEFAULT_RETRIES = 3
 DEFAULT_RETRY_DELAY = 5
 GET_URL = "https://uupdump.net/fetchupd.php"
+KNOWN_URL = "https://uupdump.net/known.php"
 DOWNLOAD_URL = "https://uupdump.net/get.php"
+REQUEST_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) "
+        "Chrome/131.0.0.0 Safari/537.36"
+    ),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Upgrade-Insecure-Requests": "1",
+}
 
 
 @dataclass(frozen=True)
@@ -25,12 +36,14 @@ class UupDumpError(RuntimeError):
     pass
 
 
-def parse_latest_build(html):
-    return parse_latest_builds(html)[0]
+def parse_latest_build(html, arch=None):
+    if arch is None:
+        return parse_latest_builds(html)[0]
+    return parse_latest_builds(html, arch=arch)[0]
 
 
-def parse_latest_builds(html) -> list[BuildMetadata]:
-    entries = parse_update_entries(html)
+def parse_latest_builds(html, arch=None) -> list[BuildMetadata]:
+    entries = parse_update_entries(html, arch=arch)
     if not entries:
         raise UupDumpError("Build number not found in UUP dump response")
 
@@ -50,7 +63,7 @@ def parse_latest_builds(html) -> list[BuildMetadata]:
     raise UupDumpError(f"No full Windows image entry found in UUP dump response. Candidates: {titles}")
 
 
-def parse_update_entries(html, fallback_build=None):
+def parse_update_entries(html, fallback_build=None, arch=None):
     soup = BeautifulSoup(html, "html.parser")
     links = []
     for link in soup.find_all("a"):
@@ -73,6 +86,8 @@ def parse_update_entries(html, fallback_build=None):
     entries = []
     for link, uuid in links:
         title = normalize_text(link.get_text(" ", strip=True))
+        if arch and not title_matches_arch(title, arch):
+            continue
         build = extract_build_from_text(title)
         row = link.find_parent("tr")
         if not build and row is not None:
@@ -99,6 +114,11 @@ def extract_build_from_text(text):
     return None
 
 
+def title_matches_arch(title, arch):
+    padded = f" {title.lower()} "
+    return f" {arch.lower()} " in padded
+
+
 def is_full_windows_image(title):
     normalized = title.lower()
     if not normalized.startswith("windows "):
@@ -122,28 +142,34 @@ def build_sort_key(build):
     return tuple(int(part) for part in build.split("."))
 
 
-def fetch_latest_build(arch="amd64", ring="retail", session=None, retries=DEFAULT_RETRIES, retry_delay=DEFAULT_RETRY_DELAY, sleep=time.sleep):
-    return fetch_latest_builds(
-        arch=arch,
-        ring=ring,
-        session=session,
-        retries=retries,
-        retry_delay=retry_delay,
-        sleep=sleep,
-    )[0]
+def fetch_latest_build(arch="amd64", ring="retail", category=None, session=None, retries=DEFAULT_RETRIES, retry_delay=DEFAULT_RETRY_DELAY, sleep=time.sleep):
+    kwargs = {
+        "arch": arch,
+        "ring": ring,
+        "session": session,
+        "retries": retries,
+        "retry_delay": retry_delay,
+        "sleep": sleep,
+    }
+    if category is not None:
+        kwargs["category"] = category
+    return fetch_latest_builds(**kwargs)[0]
 
 
-def fetch_latest_builds(arch="amd64", ring="retail", session=None, retries=DEFAULT_RETRIES, retry_delay=DEFAULT_RETRY_DELAY, sleep=time.sleep) -> list[BuildMetadata]:
+def fetch_latest_builds(arch="amd64", ring="retail", category=None, session=None, retries=DEFAULT_RETRIES, retry_delay=DEFAULT_RETRY_DELAY, sleep=time.sleep) -> list[BuildMetadata]:
     session = session or requests
-    url = f"{GET_URL}?arch={arch}&ring={ring}"
+    if category:
+        url = f"{KNOWN_URL}?q=category:{category}"
+    else:
+        url = f"{GET_URL}?arch={arch}&ring={ring}"
     response = request_with_retries(
-        lambda: session.get(url, timeout=DEFAULT_TIMEOUT),
+        lambda: session.get(url, timeout=DEFAULT_TIMEOUT, headers=REQUEST_HEADERS),
         retries=retries,
         retry_delay=retry_delay,
         sleep=sleep,
         action="fetch latest UUP build",
     )
-    return parse_latest_builds(response.text)
+    return parse_latest_builds(response.text, arch=arch)
 
 
 def filename_from_headers(headers, build_id):
@@ -176,7 +202,7 @@ def download_package(
         "netfx": 1,
     }
     response = request_with_retries(
-        lambda: session.post(url, data=data, stream=True, timeout=DEFAULT_TIMEOUT),
+        lambda: session.post(url, data=data, stream=True, timeout=DEFAULT_TIMEOUT, headers=REQUEST_HEADERS),
         retries=retries,
         retry_delay=retry_delay,
         sleep=sleep,

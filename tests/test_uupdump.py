@@ -42,6 +42,35 @@ OOBE_FIRST_HTML = """
 </html>
 """
 
+CATEGORY_HTML = """
+<html>
+  <body>
+    <table>
+      <tr><td>
+        <a href="selectlang.php?id=11111111-1111-4111-8111-111111111111">
+          Preview Update for Windows 11 (26300.10075) amd64
+        </a>
+      </td><td>x64</td></tr>
+      <tr><td>
+        <a href="selectlang.php?id=22222222-2222-4222-8222-222222222222">
+          Windows 11, version 26H2 (26300.10075) amd64
+        </a>
+      </td><td>x64</td></tr>
+      <tr><td>
+        <a href="selectlang.php?id=33333333-3333-4333-8333-333333333333">
+          Windows 11, version 26H2 (26300.10075) arm64
+        </a>
+      </td><td>arm64</td></tr>
+      <tr><td>
+        <a href="selectlang.php?id=44444444-4444-4444-8444-444444444444">
+          Windows 11, version 26H2 (26300.10066) amd64
+        </a>
+      </td><td>x64</td></tr>
+    </table>
+  </body>
+</html>
+"""
+
 
 class UupDumpTests(unittest.TestCase):
     def test_extract_build_number_and_uuid_from_html(self):
@@ -129,6 +158,19 @@ class UupDumpTests(unittest.TestCase):
                     title="Windows 11, version 24H2 (26100.1234) amd64",
                 )
             ],
+        )
+
+    def test_parse_latest_builds_filters_architecture(self):
+        amd64 = uupdump.parse_latest_builds(CATEGORY_HTML, arch="amd64")
+        arm64 = uupdump.parse_latest_builds(CATEGORY_HTML, arch="arm64")
+
+        self.assertEqual(
+            [(entry.build, entry.uuid) for entry in amd64],
+            [("26300.10075", "22222222-2222-4222-8222-222222222222")],
+        )
+        self.assertEqual(
+            [(entry.build, entry.uuid) for entry in arm64],
+            [("26300.10075", "33333333-3333-4333-8333-333333333333")],
         )
 
     def test_single_full_image_can_use_page_build_number(self):
@@ -308,7 +350,7 @@ class UupDumpTests(unittest.TestCase):
 
     def test_fetch_latest_builds_requests_selected_rp_channel_once(self):
         sleeps = []
-        session = FakeSession(FakeResponse(status_code=200, text=OOBE_FIRST_HTML))
+        session = FakeSession(FakeResponse(status_code=200, text=OOBE_FIRST_HTML.replace("amd64", "arm64")))
 
         metadata = uupdump.fetch_latest_builds(
             arch="arm64",
@@ -332,9 +374,33 @@ class UupDumpTests(unittest.TestCase):
                 "method": "get",
                 "url": "https://uupdump.net/fetchupd.php?arch=arm64&ring=rp",
                 "timeout": uupdump.DEFAULT_TIMEOUT,
+                "headers": uupdump.REQUEST_HEADERS,
             }],
         )
         self.assertEqual(sleeps, [])
+
+    def test_fetch_latest_builds_requests_category_page_and_filters_arch(self):
+        session = FakeSession(FakeResponse(status_code=200, text=CATEGORY_HTML))
+
+        metadata = uupdump.fetch_latest_builds(
+            arch="amd64",
+            category="w11-26h2",
+            session=session,
+        )
+
+        self.assertEqual(
+            [(entry.build, entry.uuid) for entry in metadata],
+            [("26300.10075", "22222222-2222-4222-8222-222222222222")],
+        )
+        self.assertEqual(
+            session.calls,
+            [{
+                "method": "get",
+                "url": "https://uupdump.net/known.php?q=category:w11-26h2",
+                "timeout": uupdump.DEFAULT_TIMEOUT,
+                "headers": uupdump.REQUEST_HEADERS,
+            }],
+        )
 
     def test_fetch_latest_build_reuses_plural_fetcher_and_forwards_all_arguments(self):
         latest = uupdump.BuildMetadata("latest-id", "26200.9278")
@@ -451,12 +517,12 @@ class FakeSession:
         self.responses = list(responses)
         self.calls = []
 
-    def get(self, url, timeout):
-        self.calls.append({"method": "get", "url": url, "timeout": timeout})
+    def get(self, url, timeout, headers=None):
+        self.calls.append({"method": "get", "url": url, "timeout": timeout, "headers": headers})
         return self.responses.pop(0)
 
-    def post(self, url, data, stream, timeout):
-        self.calls.append({"method": "post", "url": url, "data": data, "stream": stream, "timeout": timeout})
+    def post(self, url, data, stream, timeout, headers=None):
+        self.calls.append({"method": "post", "url": url, "data": data, "stream": stream, "timeout": timeout, "headers": headers})
         return self.responses.pop(0)
 
 

@@ -18,10 +18,10 @@ on:
         required: true
         default: amd64
         type: string
-      ring:
-        description: UUP dump update ring, for example retail or rp
+      sources:
+        description: Comma-separated ring names or category:name sources
         required: true
-        default: rp
+        default: retail,rp,category:w11-26h2
         type: string
       pack:
         description: Language pack
@@ -50,7 +50,7 @@ jobs:
       builds: ${{ steps.latest.outputs.builds }}
       artifact: ${{ steps.defaults.outputs.artifact }}
       arch: ${{ steps.defaults.outputs.arch }}
-      ring: ${{ steps.defaults.outputs.ring }}
+      sources: ${{ steps.defaults.outputs.sources }}
       pack: ${{ steps.defaults.outputs.pack }}
       edition: ${{ steps.defaults.outputs.edition }}
 
@@ -64,25 +64,25 @@ jobs:
         env:
           INPUT_ARTIFACT: ${{ inputs.artifact }}
           INPUT_ARCH: ${{ inputs.arch }}
-          INPUT_RING: ${{ inputs.ring }}
+          INPUT_SOURCES: ${{ inputs.sources }}
           INPUT_PACK: ${{ inputs.pack }}
           INPUT_EDITION: ${{ inputs.edition }}
         run: |
           $artifact = $env:INPUT_ARTIFACT
           $arch = $env:INPUT_ARCH
-          $ring = $env:INPUT_RING
+          $sources = $env:INPUT_SOURCES
           $pack = $env:INPUT_PACK
           $edition = $env:INPUT_EDITION
 
           if (-not $artifact) { $artifact = "iso" }
           if (-not $arch) { $arch = "amd64" }
-          if (-not $ring) { $ring = "rp" }
+          if (-not $sources) { $sources = "retail,rp,category:w11-26h2" }
           if (-not $pack) { $pack = "zh-cn" }
           if (-not $edition) { $edition = "professional" }
 
           "artifact=$artifact" >> $env:GITHUB_OUTPUT
           "arch=$arch" >> $env:GITHUB_OUTPUT
-          "ring=$ring" >> $env:GITHUB_OUTPUT
+          "sources=$sources" >> $env:GITHUB_OUTPUT
           "pack=$pack" >> $env:GITHUB_OUTPUT
           "edition=$edition" >> $env:GITHUB_OUTPUT
 
@@ -101,16 +101,16 @@ jobs:
           python -m unittest discover -s tests
           node --test tests/test_dispatch.cjs
 
-      - name: Get latest version per branch
+      - name: Get latest version per source branch
         id: latest
         env:
           UUP_ARCH: ${{ steps.defaults.outputs.arch }}
-          UUP_RING: ${{ steps.defaults.outputs.ring }}
+          UUP_SOURCES: ${{ steps.defaults.outputs.sources }}
         run: |
           set +e
           python -m autouupbuild latest \
             --arch "$UUP_ARCH" \
-            --ring "$UUP_RING" \
+            --sources "$UUP_SOURCES" \
             --all-branches \
             --github-output 2>latest-error.log
           status=$?
@@ -118,6 +118,9 @@ jobs:
 
           if [ "$status" -eq 0 ]; then
             echo "ok=true" >> "$GITHUB_OUTPUT"
+            if [ -s latest-error.log ]; then
+              cat latest-error.log
+            fi
           else
             echo "ok=false" >> "$GITHUB_OUTPUT"
             echo 'builds=[]' >> "$GITHUB_OUTPUT"
@@ -156,7 +159,7 @@ jobs:
           BUILD_TITLE: ${{ matrix.build.title }}
           BUILD_ARTIFACT: ${{ needs.check.outputs.artifact }}
           BUILD_ARCH: ${{ needs.check.outputs.arch }}
-          BUILD_RING: ${{ needs.check.outputs.ring }}
+          BUILD_CHANNEL: ${{ matrix.build.channel }}
           BUILD_PACK: ${{ needs.check.outputs.pack }}
           BUILD_EDITION: ${{ needs.check.outputs.edition }}
           BUILD_REF: ${{ github.ref_name }}
@@ -183,7 +186,7 @@ jobs:
                 inputs: {
                   artifact: process.env.BUILD_ARTIFACT,
                   arch: process.env.BUILD_ARCH,
-                  ring: process.env.BUILD_RING,
+                  ring: process.env.BUILD_CHANNEL,
                   pack: process.env.BUILD_PACK,
                   edition: process.env.BUILD_EDITION,
                   uuid,
@@ -199,7 +202,7 @@ jobs:
                 title: process.env.BUILD_TITLE,
                 version,
                 uuid,
-                channel: process.env.BUILD_RING,
+                channel: process.env.BUILD_CHANNEL,
                 releaseExists: published,
                 buildDispatched: !published,
               }, null, 2), 'json')

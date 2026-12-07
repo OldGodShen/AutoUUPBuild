@@ -35,7 +35,7 @@ function fixture(version, uuid, status = 404) {
       BUILD_TITLE: `Windows ${version}`,
       BUILD_ARTIFACT: 'iso',
       BUILD_ARCH: 'amd64',
-      BUILD_RING: 'rp',
+      BUILD_CHANNEL: 'rp',
       BUILD_PACK: 'zh-cn',
       BUILD_EDITION: 'professional',
       BUILD_REF: 'main',
@@ -133,4 +133,18 @@ test('titles containing code remain summary data', async () => {
   data.env.BUILD_TITLE = '$(exit 1) "; throw new Error(); //';
   await runFixture(data);
   assert.equal(data.reports[0].title, data.env.BUILD_TITLE);
+});
+
+test('category builds dispatch with their category as the channel label', async () => {
+  const data = fixture('26300.10075', '26h2-uuid');
+  data.env.BUILD_CHANNEL = 'w11-26h2';
+  await runFixture(data);
+  assert.equal(data.calls[1].params.inputs.ring, 'w11-26h2');
+  assert.equal(data.reports[0].channel, 'w11-26h2');
+});
+
+test('workflow checks retail, rp, and 26H2 by default with per-build channels', () => {
+  assert.match(workflow, /default: retail,rp,category:w11-26h2/);
+  assert.match(workflow, /BUILD_CHANNEL: \$\{\{ matrix\.build\.channel \}\}/);
+  assert.doesNotMatch(workflow, /needs\.check\.outputs\.ring/);
 });

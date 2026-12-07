@@ -31,7 +31,12 @@ class CliTests(unittest.TestCase):
             name, value = output_path.read_text(encoding="utf-8").strip().split("=", 1)
             self.assertEqual(name, "builds")
             self.assertEqual(json.loads(value), [
-                {"uuid": build.uuid, "version": build.build, "title": build.title}
+                {
+                    "uuid": build.uuid,
+                    "version": build.build,
+                    "title": build.title,
+                    "channel": "rp",
+                }
                 for build in builds
             ])
 
@@ -165,12 +170,41 @@ vAutoStart = 1
             download_mock.assert_called_once()
             extract_mock.assert_called_once_with(zip_path, output)
 
+    def test_fetch_command_forwards_category_to_latest_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp)
+            zip_path = output / "package.zip"
+            zip_path.write_bytes(b"zip")
+
+            with (
+                patch(
+                    "autouupbuild.cli.uupdump.fetch_latest_build",
+                    return_value=BuildMetadata("26h2-id", "26300.10075"),
+                ) as latest,
+                patch("autouupbuild.cli.uupdump.download_package", return_value=zip_path),
+                patch("autouupbuild.cli.extract_zip_safe"),
+            ):
+                exit_code = cli.main([
+                    "fetch",
+                    "--category",
+                    "w11-26h2",
+                    "--output",
+                    str(output),
+                ])
+
+            self.assertEqual(exit_code, 0)
+            latest.assert_called_once_with(arch="amd64", ring="retail", category="w11-26h2")
+            self.assertEqual((output / "version").read_text(encoding="utf-8"), "26300.10075")
+
     def test_latest_command_writes_github_output(self):
         with tempfile.TemporaryDirectory() as tmp:
             output_path = Path(tmp) / "github-output.txt"
             with (
                 patch.dict("os.environ", {"GITHUB_OUTPUT": str(output_path)}),
-                patch("autouupbuild.cli.uupdump.fetch_latest_build", return_value=BuildMetadata("build-id", "26200.8328", "Windows 11, version 25H2")),
+                patch(
+                    "autouupbuild.cli.uupdump.fetch_latest_builds",
+                    return_value=[BuildMetadata("build-id", "26200.8328", "Windows 11, version 25H2")],
+                ),
             ):
                 exit_code = cli.main(["latest", "--arch", "amd64", "--ring", "rp", "--github-output"])
 
@@ -181,8 +215,96 @@ vAutoStart = 1
                     "version=26200.8328",
                     "uuid=build-id",
                     "title=Windows 11, version 25H2",
+                    "channel=rp",
                 ],
             )
+
+    def test_latest_all_sources_tags_each_branch_with_its_channel_and_deduplicates_versions(self):
+        retail = [BuildMetadata("retail-id", "26200.10075", "Windows 11, version 25H2")]
+        rp = [
+            BuildMetadata("rp-26h2-id", "26300.9550", "Windows 11, version 26H2"),
+            BuildMetadata("rp-id", "26200.10075", "Windows 11, version 25H2"),
+            BuildMetadata("rp-24h2-id", "26100.10075", "Windows 11, version 24H2"),
+        ]
+        category = [BuildMetadata("26h2-id", "26300.10075", "Windows 11, version 26H2")]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output_path = Path(tmp) / "github-output.txt"
+            with (
+                patch.dict("os.environ", {"GITHUB_OUTPUT": str(output_path)}),
+                patch(
+                    "autouupbuild.cli.uupdump.fetch_latest_builds",
+                    side_effect=[retail, rp, category],
+                ) as fetch,
+            ):
+                result = cli.main([
+                    "latest",
+                    "--sources",
+                    "retail,rp,category:w11-26h2",
+                    "--all-branches",
+                    "--github-output",
+                ])
+
+            self.assertEqual(result, 0)
+            self.assertEqual(
+                [call.kwargs for call in fetch.call_args_list],
+                [
+                    {"arch": "amd64", "ring": "retail"},
+                    {"arch": "amd64", "ring": "rp"},
+                    {"arch": "amd64", "category": "w11-26h2"},
+                ],
+            )
+            builds = json.loads(
+                output_path.read_text(encoding="utf-8").strip().split("=", 1)[1]
+            )
+            self.assertEqual(builds, [
+                {
+                    "uuid": "26h2-id",
+                    "version": "26300.10075",
+                    "title": "Windows 11, version 26H2",
+                    "channel": "w11-26h2",
+                },
+                {
+                    "uuid": "retail-id",
+                    "version": "26200.10075",
+                    "title": "Windows 11, version 25H2",
+                    "channel": "retail",
+                },
+                {
+                    "uuid": "rp-24h2-id",
+                    "version": "26100.10075",
+                    "title": "Windows 11, version 24H2",
+                    "channel": "rp",
+                },
+            ])
+
+    def test_latest_keeps_successful_sources_when_another_source_fails(self):
+        builds = [BuildMetadata("rpl-id", "26300.10075", "Windows 11, version 26H2")]
+        with tempfile.TemporaryDirectory() as tmp:
+            output_path = Path(tmp) / "github-output.txt"
+            with (
+                patch.dict("os.environ", {"GITHUB_OUTPUT": str(output_path)}),
+                patch(
+                    "autouupbuild.cli.uupdump.fetch_latest_builds",
+                    side_effect=[cli.uupdump.UupDumpError("HTTP 503"), builds],
+                ),
+                contextlib.redirect_stderr(io.StringIO()) as stderr,
+            ):
+                result = cli.main([
+                    "latest",
+                    "--sources",
+                    "retail,category:w11-26h2",
+                    "--all-branches",
+                    "--github-output",
+                ])
+
+            self.assertEqual(result, 0)
+            self.assertIn("warning: retail: HTTP 503", stderr.getvalue())
+            payload = json.loads(
+                output_path.read_text(encoding="utf-8").strip().split("=", 1)[1]
+            )
+            self.assertEqual(payload[0]["version"], "26300.10075")
+            self.assertEqual(payload[0]["channel"], "w11-26h2")
 
 
 if __name__ == "__main__":
