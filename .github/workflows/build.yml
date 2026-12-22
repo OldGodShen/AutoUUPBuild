@@ -234,6 +234,7 @@ jobs:
         if: inputs.wim_profile == 'ntlite'
         timeout-minutes: 90
         env:
+          PYTHONIOENCODING: utf-8
           NTLITE_PRESET_B64: ${{ secrets.NTLITE_PRESET_B64 }}
           NTLITE_LICENSE_B64: ${{ secrets.NTLITE_LICENSE_B64 }}
           NTLITE_SETTINGS_B64: ${{ secrets.NTLITE_SETTINGS_B64 }}

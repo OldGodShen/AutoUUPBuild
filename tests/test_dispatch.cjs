@@ -90,6 +90,7 @@ test('custom WIM profiles have separate release tags and keep the pinned UUP ver
     await runFixture(data);
     assert.equal(data.calls[0].params.tag, '26200.9278-' + profile);
     assert.equal(data.calls[1].params.inputs.wim_profile, profile);
+    assert.equal(data.reports[0].wimProfile, profile);
     assert.equal(data.calls[1].params.inputs.version, '26200.9278');
   }
 });

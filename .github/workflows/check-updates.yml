@@ -180,6 +180,7 @@ jobs:
             const profile = process.env.BUILD_WIM_PROFILE || 'none';
             if (!['none', 'desktop', 'ntlite'].includes(profile)) throw new Error('Invalid WIM_PROFILE');
             const tag = profile === 'none' ? version : version + '-' + profile;
+            core.info(`Standalone WIM profile: ${profile}; release tag: ${tag}`);
             let published = false;
             try {
               await github.rest.repos.getReleaseByTag({
@@ -216,6 +217,7 @@ jobs:
                 title: process.env.BUILD_TITLE,
                 version,
                 tag,
+                wimProfile: profile,
                 uuid,
                 channel: process.env.BUILD_CHANNEL,
                 releaseExists: published,

@@ -10,6 +10,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 from .customize import check_wim
+from .ntlite_report import ApplyReport, run_with_report
 
 
 def digest(path):
@@ -17,7 +18,7 @@ def digest(path):
         return hashlib.file_digest(source, "sha256").digest()
 
 
-def run_ntlite(directory, wim=None):
+def run_ntlite(directory, wim=None, summary=None):
     cli = directory / "NTLCLI.exe"
     if not cli.is_file():
         raise FileNotFoundError(f"NTLCLI not installed at {cli}")
@@ -63,9 +64,12 @@ def run_ntlite(directory, wim=None):
                     output.write(data)
             if settings and not license_data:
                 print("Loaded settings.xml for startup; no license.dat supplied.", flush=True)
-            result = subprocess.run(
-                [cli, *args, "/Exit:WhenDone"], stdin=subprocess.DEVNULL, cwd=directory,
-            )
+            command = [cli, *args, "/Exit:WhenDone"]
+            if wim is not None and summary:
+                report = ApplyReport()
+                result = run_with_report(command, report, stdin=subprocess.DEVNULL, cwd=directory)
+            else:
+                result = subprocess.run(command, stdin=subprocess.DEVNULL, cwd=directory)
         finally:
             for target in staged:
                 target.unlink(missing_ok=True)
@@ -82,10 +86,12 @@ def run_ntlite(directory, wim=None):
         check_wim(wim)
         if digest(wim) == before:
             raise RuntimeError("NTLCLI returned success but the WIM did not change.")
+        if summary:
+            report.publish(summary)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--wim", type=Path, help="Omit to preflight NTLCLI before conversion.")
     args = parser.parse_args()
-    run_ntlite(Path(os.environ["RUNNER_TEMP"]) / "NTLite", args.wim)
+    run_ntlite(Path(os.environ["RUNNER_TEMP"]) / "NTLite", args.wim, os.getenv("GITHUB_STEP_SUMMARY"))

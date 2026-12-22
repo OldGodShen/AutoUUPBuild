@@ -169,6 +169,13 @@ Use trusted branches and review build scripts before making secrets available.
 Restoring portable activation on a fresh hosted VM must be verified on your
 runner. If the preflight fails, use `desktop` for an unattended native build.
 
+After the WIM checks pass, **Actions → Summary → NTLite 配置明细** and
+the matching collapsible log group list the completed adjustments by category,
+plus power plan, unattended setup, save and rebuild tasks when reported.
+The summary uses the Simplified Chinese CLI completion messages, not the preset
+XML. Other languages or log formats may require reading the live CLI log.
+These are task names, not installed OS verification or on/off values.
+
 ## Tests
 
 Run the local regression suite:
