@@ -29,8 +29,19 @@ def run_ntlite(directory, wim=None):
         raise ValueError("Invalid NTLite v1 preset.")
     license_data = os.environ.pop("NTLITE_LICENSE_B64", "").strip()
     settings = os.environ.pop("NTLITE_SETTINGS_B64", "").strip()
-    if bool(license_data) != bool(settings):
-        raise ValueError("Portable activation requires both NTLITE_LICENSE_B64 and NTLITE_SETTINGS_B64.")
+    if license_data and not settings:
+        raise ValueError("NTLITE_LICENSE_B64 requires matching NTLITE_SETTINGS_B64.")
+    files = {}
+    if settings:
+        files["settings.xml"] = base64.b64decode(settings, validate=True)
+        if not license_data:
+            options = ET.fromstring(files["settings.xml"])
+            if options.tag != "{urn:schemas-nliteos-com:pn.v1}GeneralOptions":
+                raise ValueError("Expected NTLite GeneralOptions in NTLITE_SETTINGS_B64.")
+            if any((key.text or "").strip() for key in options.findall(".//{*}LicenseKey")):
+                raise ValueError("Settings-only mode requires an empty LicenseKey.")
+    if license_data:
+        files["license.dat"] = base64.b64decode(license_data, validate=True)
 
     if wim is not None:
         check_wim(wim)
@@ -42,15 +53,16 @@ def run_ntlite(directory, wim=None):
         args = ["/Refresh"] if wim is None else [
             f"/Source:{wim.resolve()}", "/Index:1", f"/Preset:{path}", "/Apply", "/Save", "/ImageFormat:wim",
         ]
-        # Only ever stage activation files in the fresh, dedicated CI install.
+        # Preferences can be restored independently of portable activation.
         staged = []
         try:
-            if license_data:
-                for name, encoded in (("license.dat", license_data), ("settings.xml", settings)):
-                    target = directory / name
-                    with target.open("xb") as output:
-                        staged.append(target)
-                        output.write(base64.b64decode(encoded, validate=True))
+            for name, data in files.items():
+                target = directory / name
+                with target.open("xb") as output:
+                    staged.append(target)
+                    output.write(data)
+            if settings and not license_data:
+                print("Loaded settings.xml for startup; no license.dat supplied.", flush=True)
             result = subprocess.run(
                 [cli, *args, "/Exit:WhenDone"], stdin=subprocess.DEVNULL, cwd=directory,
             )
@@ -60,6 +72,7 @@ def run_ntlite(directory, wim=None):
 
     if result.returncode:
         reason = {
+            2: "NTLite is busy; check the CLI output for a first-run license window",
             8: "NTLite denied CLI access",
             9: "NTLite asked an interactive question",
             10: "NTLite Free cannot run without a visible desktop; use desktop or a valid portable license",

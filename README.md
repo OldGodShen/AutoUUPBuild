@@ -151,6 +151,13 @@ before downloading UUP. A new installer requires reviewing and updating the hash
 in build.yml. After conversion it applies the XML with `/Apply /Save` and checks
 that the WIM changed and DISM can still read its metadata.
 
+To restore Free preferences, optionally set `NTLITE_SETTINGS_B64` alone to
+Base64-encoded NTLite settings.xml (`GeneralOptions`, empty `LicenseKey`).
+Remove machine paths, history and proxy details before uploading. The runner
+stages it beside NTLCLI for preflight and again for image processing. This is
+not activation and does not guarantee that the first-run dialog is dismissed.
+Exit 2 means busy; check the preceding CLI output for a license window.
+
 The [CLI reference](https://ntlite.com/docs/cli/) documents exit 9 for an
 unanswered prompt and 10 for Free without a visible desktop. Installing NTLCLI
 does not activate it. Hosted VMs are disposable; Home and Professional are

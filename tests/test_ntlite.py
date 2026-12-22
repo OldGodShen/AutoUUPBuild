@@ -31,6 +31,47 @@ class NTLiteTests(unittest.TestCase):
         self.assertEqual(self.run.call_args.kwargs["stdin"], subprocess.DEVNULL)
         self.check.assert_not_called()
 
+    def test_settings_only_for_preflight_and_apply(self):
+        settings = b'<GeneralOptions xmlns="urn:schemas-nliteos-com:pn.v1"><LicenseKey/></GeneralOptions>'
+        wim = self.directory / "test.wim"
+        wim.write_bytes(b"original")
+
+        def invoke(args, **kwargs):
+            self.assertEqual((self.directory / "settings.xml").read_bytes(), settings)
+            self.assertFalse((self.directory / "license.dat").exists())
+            self.assertNotIn("NTLITE_SETTINGS_B64", os.environ)
+            if "/Apply" in args:
+                wim.write_bytes(b"changed")
+            return subprocess.CompletedProcess(args, 0)
+
+        self.run.side_effect = invoke
+        for image in (None, wim):
+            with patch.dict(os.environ, {"NTLITE_SETTINGS_B64": base64.b64encode(settings).decode()}):
+                run_ntlite(self.directory, image)
+            self.assertFalse((self.directory / "settings.xml").exists())
+
+    def test_settings_only_busy_is_not_success(self):
+        settings = b'<GeneralOptions xmlns="urn:schemas-nliteos-com:pn.v1"/>'
+        os.environ["NTLITE_SETTINGS_B64"] = base64.b64encode(settings).decode()
+        self.run.return_value.returncode = 2
+        with self.assertRaisesRegex(RuntimeError, "exit 2: .*busy"):
+            run_ntlite(self.directory)
+        self.assertFalse((self.directory / "settings.xml").exists())
+
+    def test_settings_only_rejects_keys_and_wrong_xml(self):
+        for xml in (self.xml, b'<GeneralOptions xmlns="urn:schemas-nliteos-com:pn.v1">'
+                              b'<LicenseKey>test</LicenseKey></GeneralOptions>'):
+            with patch.dict(os.environ, {"NTLITE_SETTINGS_B64": base64.b64encode(xml).decode()}):
+                with self.assertRaises(ValueError):
+                    run_ntlite(self.directory)
+        self.run.assert_not_called()
+
+    def test_license_alone_rejected(self):
+        os.environ["NTLITE_LICENSE_B64"] = base64.b64encode(b"test").decode()
+        with self.assertRaisesRegex(ValueError, "requires matching"):
+            run_ntlite(self.directory)
+        self.run.assert_not_called()
+
     def test_cleanup_on_unanswered_question(self):
         os.environ["NTLITE_LICENSE_B64"] = base64.b64encode(b"test").decode()
         os.environ["NTLITE_SETTINGS_B64"] = base64.b64encode(b"<Settings/>").decode()
