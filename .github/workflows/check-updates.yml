@@ -13,6 +13,15 @@ on:
         options:
           - iso
           - wim
+      wim_profile:
+        description: Standalone WIM customization for this check
+        required: true
+        type: choice
+        default: none
+        options:
+          - none
+          - desktop
+          - ntlite
       arch:
         description: UUP dump architecture
         required: true
@@ -158,6 +167,7 @@ jobs:
           BUILD_UUID: ${{ matrix.build.uuid }}
           BUILD_TITLE: ${{ matrix.build.title }}
           BUILD_ARTIFACT: ${{ needs.check.outputs.artifact }}
+          BUILD_WIM_PROFILE: ${{ inputs.wim_profile || vars.WIM_PROFILE || 'none' }}
           BUILD_ARCH: ${{ needs.check.outputs.arch }}
           BUILD_CHANNEL: ${{ matrix.build.channel }}
           BUILD_PACK: ${{ needs.check.outputs.pack }}
@@ -167,11 +177,14 @@ jobs:
           script: |
             const version = process.env.BUILD_VERSION;
             const uuid = process.env.BUILD_UUID;
+            const profile = process.env.BUILD_WIM_PROFILE || 'none';
+            if (!['none', 'desktop', 'ntlite'].includes(profile)) throw new Error('Invalid WIM_PROFILE');
+            const tag = profile === 'none' ? version : version + '-' + profile;
             let published = false;
             try {
               await github.rest.repos.getReleaseByTag({
                 ...context.repo,
-                tag: version,
+                tag,
               });
               published = true;
             } catch (error) {
@@ -185,6 +198,7 @@ jobs:
                 ref: process.env.BUILD_REF,
                 inputs: {
                   artifact: process.env.BUILD_ARTIFACT,
+                  wim_profile: profile,
                   arch: process.env.BUILD_ARCH,
                   ring: process.env.BUILD_CHANNEL,
                   pack: process.env.BUILD_PACK,
@@ -195,12 +209,13 @@ jobs:
               });
             }
 
-            core.info(`${version}: ${published ? 'already published' : 'build dispatched'} (${uuid})`);
+            core.info(`${tag}: ${published ? 'already published' : 'build dispatched'} (${uuid})`);
             await core.summary
-              .addHeading(`Update check: ${version}`)
+              .addHeading(`Update check: ${tag}`)
               .addCodeBlock(JSON.stringify({
                 title: process.env.BUILD_TITLE,
                 version,
+                tag,
                 uuid,
                 channel: process.env.BUILD_CHANNEL,
                 releaseExists: published,

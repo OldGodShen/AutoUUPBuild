@@ -9,6 +9,7 @@ from uuid import UUID
 from . import uupdump
 from .archive import extract_zip_safe
 from .config import configure_convert_config, uncomment_custom_apps
+from .customize import customize_wim
 
 
 def build_parser():
@@ -40,6 +41,12 @@ def build_parser():
     configure.add_argument("--config", default="ConvertConfig.ini", type=Path)
     configure.add_argument("--apps-list", default="CustomAppsList.txt", type=Path)
     configure.set_defaults(func=run_configure)
+
+    customize = subparsers.add_parser("customize", help="Apply supported NTLite tweaks to an offline WIM in place.")
+    customize.add_argument("--wim", required=True, type=Path)
+    customize.add_argument("--preset", default=Path("presets/desktop.xml"), type=Path)
+    customize.add_argument("--arch", choices=("amd64", "arm64", "x86"), default="amd64")
+    customize.set_defaults(func=run_customize)
 
     return parser
 
@@ -191,6 +198,11 @@ def run_fetch(args):
     extract_zip_safe(package, output)
     (output / "version").write_text(latest.build, encoding="utf-8")
     print(f"Extracted package to: {output}")
+    return 0
+
+
+def run_customize(args):
+    customize_wim(args.wim, args.preset, args.arch)
     return 0
 
 

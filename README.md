@@ -53,6 +53,7 @@ After configuration, run the generated `uup_download_windows.cmd` script on Wind
 The `Build Windows Image` workflow is manually triggered and accepts:
 
 - `artifact`: `iso` or `wim`
+- `wim_profile`: `none` (default), `desktop` or `ntlite`, described below
 - `arch`: default `amd64`
 - `ring`: default `rp`; use `retail` for the Retail channel
 - `pack`: default `zh-cn`
@@ -87,12 +88,90 @@ If the release already exists, the workflow reuses it. If the same asset name al
 
 GitHub Release assets must be smaller than 2 GiB. Larger ISO/WIM files are still uploaded as Actions artifacts with `archive: false`, but the workflow skips adding them to the Release and records that in the workflow summary and release notes.
 
+## Standalone WIM customization
+
+Select a profile in **Build Windows Image**. Both build types process the standalone
+WIM **before upload**: for `wim` it is the primary output; for `iso` it is the
+separately extracted copy. **The ISO and its embedded WIM are not modified.**
+Customization requires a single image at index 1. A failed customization stops
+publication; there is no silent downgrade to a different profile.
+
+| Profile | Processing on windows-latest | Example WIM and release tag |
+| --- | --- | --- |
+| `none` | Original workflow | `26200.8328.wim`, `26200.8328` |
+| `desktop` | Windows DISM and the checked-in [preset](presets/desktop.xml), no secrets | `26200.8328-desktop.wim`, `26200.8328-desktop` |
+| `ntlite` | Official NTLCLI and your own preset, subject to licensing | `26200.8328-ntlite.wim`, `26200.8328-ntlite` |
+
+For hourly checks set the repository **Actions variable** `WIM_PROFILE` to
+`desktop` or `ntlite` after a successful manual build. Unset means `none`.
+Manual checks use the selected input. The checker looks up the profile-specific
+tag but passes the original numeric version to UUP. Changing a preset without
+changing the profile or version requires a manual rebuild.
+
+### desktop: native subset
+
+The [allowlist](autouupbuild/customize.py) maps 22 NTLite tweak names to the
+offline SOFTWARE, SYSTEM and Default User hives: Edge, Windows Update and Store,
+Copilot, taskbar, GPU scheduling, Storage Sense, long paths, Game DVR, consumer
+content, Sticky Keys and mouse acceleration. Three oobeSystem flags hide the
+EULA, online account and wireless setup screens via Windows/Panther/unattend.xml.
+An existing answer file is never replaced. Windows may ignore settings depending
+on build, edition, hardware and setup method. This does not create a local account.
+
+This is not a general NTLite engine. Unsupported tweaks are counted and skipped;
+other XML sections (including windowsPE, component removal, power schemes,
+commands and WinRE processing) are ignored. This profile leaves security, UAC,
+system restore and installation requirements unchanged.
+
+To apply the subset locally, use elevated PowerShell on a **writable copy**.
+It commits in place. Match `--arch` to the image, not the host.
+
+```powershell
+python -m autouupbuild customize --wim .\copy.wim --arch amd64 --preset .\presets\desktop.xml
+```
+
+### ntlite: official CLI
+
+Use a reviewed, self-contained preset for an offline WIM. Do not include passwords,
+product keys, host-only paths or commands you do not trust. The output image and
+CLI logs may expose preset contents even if the input is a secret. A standalone
+WIM cannot carry every installation-media setting (e.g. a root AutoUnattend.xml).
+
+Set the **Actions secret** `NTLITE_PRESET_B64` to the single-line Base64 of
+your XML. For example, from this repository with an authenticated GitHub CLI:
+
+```powershell
+$preset = (Resolve-Path '.\my-reviewed-preset.xml').Path
+[Convert]::ToBase64String([IO.File]::ReadAllBytes($preset)) | gh secret set NTLITE_PRESET_B64
+```
+
+The workflow downloads the [official x64 installer](https://ntlite.com/download/),
+checks its pinned SHA-256, installs NTLCLI and runs a non-interactive refresh
+before downloading UUP. A new installer requires reviewing and updating the hash
+in build.yml. After conversion it applies the XML with `/Apply /Save` and checks
+that the WIM changed and DISM can still read its metadata.
+
+The [CLI reference](https://ntlite.com/docs/cli/) documents exit 9 for an
+unanswered prompt and 10 for Free without a visible desktop. Installing NTLCLI
+does not activate it. Hosted VMs are disposable; Home and Professional are
+[machine-bound](https://ntlite.com/pricing/). Only if you already have a valid
+portable activation suitable for this runner, you can also supply a matched
+pair of Base64 Actions secrets: `NTLITE_LICENSE_B64` (license.dat) and
+`NTLITE_SETTINGS_B64` (settings.xml). No key is registered by the workflow.
+Use trusted branches and review build scripts before making secrets available.
+Restoring portable activation on a fresh hosted VM must be verified on your
+runner. If the preflight fails, use `desktop` for an unattended native build.
+
 ## Tests
 
 Run the local regression suite:
 
 ```powershell
 python -m unittest discover -s tests
+node --test tests/test_dispatch.cjs
 python -m compileall -q autouupbuild tests
 python -m autouupbuild --help
 ```
+
+On an elevated Windows machine set `$env:TEST_DISM = '1'` before running
+the Python suite to also capture, customize and remount a synthetic WIM.

@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Preset xmlns="urn:schemas-nliteos-com:pn.v1">
+  <Unattended mode="1">
+    <settings pass="oobeSystem">
+      <component name="Microsoft-Windows-Shell-Setup">
+        <OOBE>
+          <HideEULAPage>true</HideEULAPage>
+          <HideOnlineAccountScreens>true</HideOnlineAccountScreens>
+          <HideWirelessSetupInOOBE>true</HideWirelessSetupInOOBE>
+        </OOBE>
+      </component>
+    </settings>
+  </Unattended>
+  <Tweaks>
+    <Settings>
+      <TweakGroup name="CopilotAI">
+        <Tweak name="WindowsCopilot\TurnOffWindowsCopilot">1</Tweak>
+      </TweakGroup>
+      <TweakGroup name="Edge">
+        <Tweak name="Edge\BackgroundModeEnabled">0</Tweak>
+        <Tweak name="Edge\StartupBoostEnabled">0</Tweak>
+      </TweakGroup>
+      <TweakGroup name="WindowsUpdate">
+        <Tweak name="WindowsStore\AutoDownload">4</Tweak>
+        <Tweak name="MRT\DontOfferThroughWUAU">0</Tweak>
+        <Tweak name="Settings\IsContinuousInnovationOptedIn">1</Tweak>
+        <Tweak name="Settings\RestartNotificationsAllowed2">1</Tweak>
+        <Tweak name="Settings\AllowMUUpdateService">1</Tweak>
+        <Tweak name="AU\AUOptions">4</Tweak>
+      </TweakGroup>
+      <TweakGroup name="TaskbarTweaks">
+        <Tweak name="Explorer\NoPinningStoreToTaskbar">0</Tweak>
+        <Tweak name="Dsh\AllowNewsAndInterests">0</Tweak>
+        <Tweak name="TaskbarDeveloperSettings\TaskbarEndTask">1</Tweak>
+      </TweakGroup>
+      <TweakGroup name="Graphics">
+        <Tweak name="GraphicsDrivers\HwSchMode">2</Tweak>
+      </TweakGroup>
+      <TweakGroup name="Storage">
+        <Tweak name="StoragePolicy\04">1</Tweak>
+        <Tweak name="StoragePolicy\01">1</Tweak>
+        <Tweak name="StoragePolicy\2048">1</Tweak>
+        <Tweak name="FileSystem\LongPathsEnabled">1</Tweak>
+      </TweakGroup>
+      <TweakGroup name="Performance">
+        <Tweak name="GameConfigStore\GameDVR_FSEBehavior">0</Tweak>
+      </TweakGroup>
+      <TweakGroup name="BundledApps">
+        <Tweak name="UserProfileEngagement\ScoobeSystemSettingEnabled">0</Tweak>
+        <Tweak name="CloudContent\DisableWindowsConsumerFeatures">1</Tweak>
+      </TweakGroup>
+      <TweakGroup name="System">
+        <Tweak name="StickyKeys\Flags">506</Tweak>
+      </TweakGroup>
+    </Settings>
+    <Visuals>
+      <TweakGroup name="PointerOptions">
+        <Tweak name="Mouse\MouseSpeed">0</Tweak>
+      </TweakGroup>
+    </Visuals>
+  </Tweaks>
+</Preset>

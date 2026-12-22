@@ -1,5 +1,5 @@
 name: Build Windows Image
-run-name: Build ${{ inputs.version || 'latest' }} ${{ inputs.ring }} ${{ inputs.arch }} ${{ inputs.artifact }}
+run-name: Build ${{ inputs.version || 'latest' }} ${{ inputs.ring }} ${{ inputs.arch }} ${{ inputs.artifact }} (WIM profile - ${{ inputs.wim_profile }})
 
 on:
   workflow_dispatch:
@@ -12,6 +12,15 @@ on:
         options:
           - iso
           - wim
+      wim_profile:
+        description: Customize standalone WIM only (desktop = DISM subset, ntlite = official CLI with secrets)
+        required: true
+        type: choice
+        default: none
+        options:
+          - none
+          - desktop
+          - ntlite
       arch:
         description: UUP dump architecture
         required: true
@@ -49,6 +58,13 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    env:
+      WIM_PROFILE: ${{ inputs.wim_profile }}
+      UUP_ARTIFACT: ${{ inputs.artifact }}
+      UUP_ARCH: ${{ inputs.arch }}
+      UUP_RING: ${{ inputs.ring }}
+      UUP_PACK: ${{ inputs.pack }}
+      UUP_EDITION: ${{ inputs.edition }}
 
     steps:
       - name: Checkout code
@@ -65,14 +81,37 @@ jobs:
           pip install -r requirements.txt
 
       - name: Run tests
+        env:
+          TEST_DISM: ${{ inputs.wim_profile == 'desktop' && '1' || '0' }}
         run: python -m unittest discover -s tests
+
+      - name: Install official NTLCLI
+        if: inputs.wim_profile == 'ntlite'
+        timeout-minutes: 5
+        run: |
+          $installer = Join-Path $env:RUNNER_TEMP "NTLite_setup_x64.exe"
+          $directory = Join-Path $env:RUNNER_TEMP "NTLite"
+          Invoke-WebRequest https://downloads.ntlite.com/files/NTLite_setup_x64.exe -OutFile $installer
+          # NTLite 2026.11.13137, https://ntlite.com/download/
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'D3B268700F917425F788B8597BA425F8CC0ADB2771224F3D8A9F6500BA97CE53') {
+            throw "NTLite installer changed. Verify the new release and update the pinned hash."
+          }
+          $setup = Start-Process -FilePath $installer -WindowStyle Hidden -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/TYPE=full', ('/DIR="' + $directory + '"')
+          )
+          if ($setup.ExitCode -ne 0) { throw "NTLite setup failed: $($setup.ExitCode)" }
+
+      - name: Preflight official NTLCLI
+        if: inputs.wim_profile == 'ntlite'
+        timeout-minutes: 3
+        env:
+          NTLITE_PRESET_B64: ${{ secrets.NTLITE_PRESET_B64 }}
+          NTLITE_LICENSE_B64: ${{ secrets.NTLITE_LICENSE_B64 }}
+          NTLITE_SETTINGS_B64: ${{ secrets.NTLITE_SETTINGS_B64 }}
+        run: python -m autouupbuild.ntlite
 
       - name: Fetch latest UUP package
         env:
-          UUP_ARCH: ${{ inputs.arch }}
-          UUP_RING: ${{ inputs.ring }}
-          UUP_PACK: ${{ inputs.pack }}
-          UUP_EDITION: ${{ inputs.edition }}
           UUP_UUID: ${{ inputs.uuid }}
           UUP_VERSION: ${{ inputs.version }}
         run: |
@@ -96,7 +135,7 @@ jobs:
       - name: Configure conversion
         run: |
           python -m autouupbuild configure `
-            --artifact "${{ inputs.artifact }}" `
+            --artifact "$env:UUP_ARTIFACT" `
             --config ConvertConfig.ini `
             --apps-list CustomAppsList.txt
 
@@ -110,6 +149,13 @@ jobs:
             throw "version file is empty."
           }
           "VERSION=$version" >> $env:GITHUB_ENV
+          $suffix = switch ($env:WIM_PROFILE) {
+            'none' { '' }
+            'desktop' { '-desktop' }
+            'ntlite' { '-ntlite' }
+            default { throw "Unsupported WIM profile." }
+          }
+          "RELEASE_TAG=$version$suffix" >> $env:GITHUB_ENV
 
       - name: Run UUP conversion
         shell: cmd
@@ -122,7 +168,7 @@ jobs:
           if (-not $isoFile) {
             throw "ISO file not found."
           }
-          $assetSuffix = "${{ inputs.ring }}-${{ inputs.arch }}-${{ inputs.pack }}-${{ inputs.edition }}-${{ inputs.artifact }}" -replace '[^A-Za-z0-9._-]', '-'
+          $assetSuffix = "$env:UUP_RING-$env:UUP_ARCH-$env:UUP_PACK-$env:UUP_EDITION-$env:UUP_ARTIFACT" -replace '[^A-Za-z0-9._-]', '-'
           $assetName = "$env:VERSION-$assetSuffix$($isoFile.Extension)"
           "ARTIFACT_PATH=$($isoFile.FullName)" >> $env:GITHUB_ENV
           "RELEASE_ASSET_NAME=$assetName" >> $env:GITHUB_ENV
@@ -130,7 +176,7 @@ jobs:
       - name: Copy install.wim from ISO output
         if: ${{ inputs.artifact == 'iso' }}
         run: |
-          $installWimPath = Join-Path (Get-Location) "$env:VERSION.wim"
+          $installWimPath = Join-Path (Get-Location) "$env:RELEASE_TAG.wim"
           $buildFolderWim = Join-Path (Get-Location) "ISOFOLDER\sources\install.wim"
 
           if (Test-Path -Path $buildFolderWim) {
@@ -153,10 +199,10 @@ jobs:
           }
 
           if (-not (Test-Path -Path $installWimPath)) {
-            throw "Failed to prepare $env:VERSION.wim."
+            throw "Failed to prepare $env:RELEASE_TAG.wim."
           }
           "INSTALL_WIM_PATH=$installWimPath" >> $env:GITHUB_ENV
-          "INSTALL_WIM_RELEASE_ASSET_NAME=$env:VERSION.wim" >> $env:GITHUB_ENV
+          "INSTALL_WIM_RELEASE_ASSET_NAME=$env:RELEASE_TAG.wim" >> $env:GITHUB_ENV
 
       - name: Prepare WIM artifact
         if: ${{ inputs.artifact == 'wim' }}
@@ -164,17 +210,39 @@ jobs:
           if (-not (Test-Path -Path "install.wim")) {
             throw "install.wim not found."
           }
-          $artifactName = "$env:VERSION.wim"
-          $assetSuffix = "${{ inputs.ring }}-${{ inputs.arch }}-${{ inputs.pack }}-${{ inputs.edition }}-${{ inputs.artifact }}" -replace '[^A-Za-z0-9._-]', '-'
-          $assetName = "$env:VERSION-$assetSuffix.wim"
+          $artifactName = "$env:RELEASE_TAG.wim"
+          $assetSuffix = "$env:UUP_RING-$env:UUP_ARCH-$env:UUP_PACK-$env:UUP_EDITION-$env:UUP_ARTIFACT" -replace '[^A-Za-z0-9._-]', '-'
+          $assetName = "$env:RELEASE_TAG-$assetSuffix.wim"
           Rename-Item -Path "install.wim" -NewName $artifactName -Force
           "ARTIFACT_PATH=$((Resolve-Path -Path $artifactName).Path)" >> $env:GITHUB_ENV
           "RELEASE_ASSET_NAME=$assetName" >> $env:GITHUB_ENV
 
+      - name: Prepare writable standalone WIM
+        if: inputs.wim_profile != 'none'
+        run: |
+          $path = if ($env:INSTALL_WIM_PATH) { $env:INSTALL_WIM_PATH } else { $env:ARTIFACT_PATH }
+          $wim = Get-Item -LiteralPath $path
+          if ($wim.Extension -ne '.wim') { throw 'Expected a standalone WIM.' }
+          $wim.IsReadOnly = $false
+          "WIM_PATH=$($wim.FullName)" >> $env:GITHUB_ENV
+
+      - name: Apply desktop preset with DISM
+        if: inputs.wim_profile == 'desktop'
+        run: python -m autouupbuild customize --wim "$env:WIM_PATH" --arch "$env:UUP_ARCH"
+
+      - name: Apply NTLite preset with official NTLCLI
+        if: inputs.wim_profile == 'ntlite'
+        timeout-minutes: 90
+        env:
+          NTLITE_PRESET_B64: ${{ secrets.NTLITE_PRESET_B64 }}
+          NTLITE_LICENSE_B64: ${{ secrets.NTLITE_LICENSE_B64 }}
+          NTLITE_SETTINGS_B64: ${{ secrets.NTLITE_SETTINGS_B64 }}
+        run: python -m autouupbuild.ntlite --wim "$env:WIM_PATH"
+
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.VERSION }}-${{ inputs.ring }}-${{ inputs.artifact }}
+          name: ${{ env.RELEASE_TAG }}-${{ inputs.ring }}-${{ inputs.artifact }}
           path: ${{ env.ARTIFACT_PATH }}
           if-no-files-found: error
           archive: false
@@ -183,7 +251,7 @@ jobs:
         if: ${{ inputs.artifact == 'iso' }}
         uses: actions/upload-artifact@v7
         with:
-          name: ${{ env.VERSION }}.wim
+          name: ${{ env.RELEASE_TAG }}.wim
           path: ${{ env.INSTALL_WIM_PATH }}
           if-no-files-found: error
           archive: false
@@ -197,20 +265,21 @@ jobs:
           $releaseNotes = @(
             "AutoUUPBuild $env:VERSION"
             ""
-            "Channel: ${{ inputs.ring }}"
-            "Artifact: ${{ inputs.artifact }}"
-            "Architecture: ${{ inputs.arch }}"
-            "Language pack: ${{ inputs.pack }}"
-            "Edition: ${{ inputs.edition }}"
+            "Channel: $env:UUP_RING"
+            "Artifact: $env:UUP_ARTIFACT"
+            "Standalone WIM profile: $env:WIM_PROFILE (ISO contents unchanged)"
+            "Architecture: $env:UUP_ARCH"
+            "Language pack: $env:UUP_PACK"
+            "Edition: $env:UUP_EDITION"
             "Workflow run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID"
           ) -join [Environment]::NewLine
           Set-Content -Path $notesFile -Value $releaseNotes -Encoding utf8
 
-          gh release view "$env:VERSION" 2>$null
+          gh release view "$env:RELEASE_TAG" 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create "$env:VERSION" --title "$env:VERSION" --notes-file "$notesFile"
+            gh release create "$env:RELEASE_TAG" --title "$env:RELEASE_TAG" --notes-file "$notesFile"
           } else {
-            gh release edit "$env:VERSION" --title "$env:VERSION" --notes-file "$notesFile"
+            gh release edit "$env:RELEASE_TAG" --title "$env:RELEASE_TAG" --notes-file "$notesFile"
           }
 
           $script:UploadedReleaseAssets = @()
@@ -234,13 +303,13 @@ jobs:
             $uploadPath = Join-Path $env:RUNNER_TEMP $AssetName
             Copy-Item -LiteralPath $source.FullName -Destination $uploadPath -Force
 
-            $release = gh release view "$env:VERSION" --json assets | ConvertFrom-Json
+            $release = gh release view "$env:RELEASE_TAG" --json assets | ConvertFrom-Json
             $existingAsset = $release.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
             if ($existingAsset) {
-              gh release delete-asset "$env:VERSION" "$AssetName" --yes
+              gh release delete-asset "$env:RELEASE_TAG" "$AssetName" --yes
             }
 
-            gh release upload "$env:VERSION" "$uploadPath"
+            gh release upload "$env:RELEASE_TAG" "$uploadPath"
             $script:UploadedReleaseAssets += $AssetName
           }
 
@@ -251,7 +320,9 @@ jobs:
           }
 
           $summary = @(
-            "## Release $env:VERSION"
+            "## Release $env:RELEASE_TAG"
+            ""
+            "Standalone WIM profile: $env:WIM_PROFILE. ISO contents unchanged."
             ""
             "Actions artifacts are uploaded with archive=false."
             ""
@@ -269,4 +340,4 @@ jobs:
           $summaryText = $summary -join [Environment]::NewLine
           Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $summaryText
           Add-Content -Path $notesFile -Value ([Environment]::NewLine + [Environment]::NewLine + $summaryText)
-          gh release edit "$env:VERSION" --title "$env:VERSION" --notes-file "$notesFile"
+          gh release edit "$env:RELEASE_TAG" --title "$env:RELEASE_TAG" --notes-file "$notesFile"

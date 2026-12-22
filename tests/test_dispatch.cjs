@@ -75,12 +75,30 @@ test('both unpublished branches dispatch independent pinned versions', async () 
     assert.deepEqual(data.calls[1], { type: 'dispatch', params: {
       owner: 'owner', repo: 'repo', workflow_id: 'build.yml', ref: 'main',
       inputs: {
-        artifact: 'iso', arch: 'amd64', ring: 'rp', pack: 'zh-cn', edition: 'professional',
+        artifact: 'iso', wim_profile: 'none', arch: 'amd64', ring: 'rp', pack: 'zh-cn', edition: 'professional',
         uuid: data.env.BUILD_UUID, version: data.env.BUILD_VERSION,
       },
     } });
     assert.equal(data.reports[0].buildDispatched, true);
   }
+});
+
+test('custom WIM profiles have separate release tags and keep the pinned UUP version', async () => {
+  for (const profile of ['desktop', 'ntlite']) {
+    const data = fixture('26200.9278', 'uuid');
+    data.env.BUILD_WIM_PROFILE = profile;
+    await runFixture(data);
+    assert.equal(data.calls[0].params.tag, '26200.9278-' + profile);
+    assert.equal(data.calls[1].params.inputs.wim_profile, profile);
+    assert.equal(data.calls[1].params.inputs.version, '26200.9278');
+  }
+});
+
+test('invalid WIM profile is rejected before dispatch', async () => {
+  const data = fixture('26200.9278', 'uuid');
+  data.env.BUILD_WIM_PROFILE = 'unknown';
+  await assert.rejects(runFixture(data), /Invalid WIM_PROFILE/);
+  assert.equal(data.calls.length, 0);
 });
 
 test('published 25H2 does not suppress unpublished 24H2', async () => {
