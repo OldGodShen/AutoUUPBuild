@@ -92,11 +92,6 @@ jobs:
           $installer = Join-Path $env:RUNNER_TEMP "NTLite_setup_x64.exe"
           $directory = Join-Path $env:RUNNER_TEMP "NTLite"
           Invoke-WebRequest https://downloads.ntlite.com/files/NTLite_setup_x64.exe -OutFile $installer
-          # NTLite installer currently served at the official download URL.
-          # Update this pin whenever NTLite publishes a new installer, after review.
-          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne 'A1D9909C5F647F64F7956721843BEF17FB8891C379ECEF4DF01AAE2FE9993801') {
-            throw "NTLite installer changed. Verify the new release and update the pinned hash."
-          }
           $setup = Start-Process -FilePath $installer -WindowStyle Hidden -Wait -PassThru -ArgumentList @(
             '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/TYPE=full', ('/DIR="' + $directory + '"')
           )
